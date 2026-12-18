@@ -38,14 +38,14 @@
     "fluent/logger": "Required for Fluentd writer"
   },
   "require-dev": {
-    "guzzlehttp/guzzle": "7.17.0",
+    "guzzlehttp/guzzle": "7.18.0",
     "phpunit/phpunit": "13.1.14",
     "vimeo/psalm": "7.31.0",
     "dealerdirect/phpcodesniffer-composer-installer": "1.2.1",
     "phpcompatibility/php-compatibility": "9.3.5",
     "cyclonedx/cyclonedx-php-composer": "7.0.0",
     "php-http/guzzle7-adapter": "1.1.0",
-    "sentry/sentry": "4.38.0"
+    "sentry/sentry": "4.40.0"
   },
   "config": {
     "platform": {
