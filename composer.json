@@ -45,7 +45,7 @@
     "phpcompatibility/php-compatibility": "9.3.5",
     "cyclonedx/cyclonedx-php-composer": "7.0.0",
     "php-http/guzzle7-adapter": "1.1.0",
-    "sentry/sentry": "4.38.0"
+    "sentry/sentry": "5.0.0"
   },
   "config": {
     "platform": {
