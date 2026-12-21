@@ -10,6 +10,8 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\LogLevel;
 use Sentry\ClientInterface;
 use Sentry\Severity;
+use Sentry\SentrySdk;
+use Sentry\State\IsolationScope;
 use Sentry\State\Scope;
 use Sentry\Tracing\PropagationContext;
 use Sentry\Tracing\SpanId;
@@ -31,6 +33,7 @@ class SentryWriterTest extends TestCase
 
     public function setUp(): void
     {
+        SentrySdk::init();
         $this->sentryClient = $this->createMock(ClientInterface::class);
 
         $this->writer = new SentryWriterWithScopeDecorator($this->sentryClient);
@@ -227,6 +230,55 @@ class SentryWriterTest extends TestCase
         $this->writer->log(LogLevel::EMERGENCY, self::A_MESSAGE, [Logger::EXCEPTION_CONTEXT => $exception]);
     }
 
+    #[Test]
+    public function tagOnActiveIsolationScope_Log_ShouldKeepTagOnMessageScope()
+    {
+        $this->assertTagKeptOnScope('captureMessage', fn(SentryWriter $writer) => $writer->log(LogLevel::ERROR, self::A_MESSAGE, [self::CONTEXT_KEY => self::CONTEXT_VALUE]));
+    }
+
+    #[Test]
+    public function tagOnActiveIsolationScope_Log_ShouldKeepTagOnExceptionScope()
+    {
+        $this->assertTagKeptOnScope('captureException', fn(SentryWriter $writer) => $writer->log(LogLevel::ERROR, self::A_MESSAGE, [Logger::EXCEPTION_CONTEXT => new \Exception()]));
+    }
+
+    #[Test]
+    public function extraOnActiveIsolationScope_Log_ShouldMergeContextExtras()
+    {
+        SentrySdk::getIsolationScope()->setExtra('existing', 'kept');
+        $captured = null;
+        $this->sentryClient->method('captureMessage')->willReturnCallback(
+            function ($message, $level, $scope) use (&$captured) {
+                $captured = $scope;
+            }
+        );
+
+        (new SentryWriter($this->sentryClient))->log(LogLevel::ERROR, self::A_MESSAGE, [self::CONTEXT_KEY => self::CONTEXT_VALUE]);
+
+        $this->assertEquals(['existing' => 'kept', self::CONTEXT_KEY => self::CONTEXT_VALUE], $this->getScopeData($captured)->getExtra());
+    }
+
+    private function assertTagKeptOnScope(string $method, callable $log): void
+    {
+        SentrySdk::getIsolationScope()->setTag('transaction', 'TRACE');
+        $captured = null;
+        $this->sentryClient->expects($this->once())->method($method)->willReturnCallback(
+            function (...$args) use (&$captured, $method) {
+                $captured = $args[$method === 'captureMessage' ? 2 : 1];
+            }
+        );
+
+        $log(new SentryWriter($this->sentryClient));
+
+        $this->assertSame('TRACE', $this->getScopeData($captured)->getTags()['transaction']);
+        $this->assertNotSame(SentrySdk::getIsolationScope(), $captured);
+    }
+
+    private function getScopeData(IsolationScope $scope): object
+    {
+        return (new \ReflectionProperty(Scope::class, 'scopeData'))->getValue($scope);
+    }
+
     private function expectsCaptureMessageToBeCalledWith($message, $level)
     {
         $this->sentryClient
@@ -243,10 +295,11 @@ class SentryWriterTest extends TestCase
             ->with(
                 $exception,
                 $this->callback(
-                    function (Scope $scope) use ($level, $params) {
-                        $scopeReflection = new \ReflectionObject($scope);
-                        $scopeLevel = $scopeReflection->getProperty('level')->getValue($scope);
-                        $scopeExtra = $scopeReflection->getProperty('extra')->getValue($scope);
+                    function (IsolationScope $scope) use ($level, $params) {
+                        $scopeData = new \ReflectionProperty(Scope::class, 'scopeData');
+                        $scopeData = $scopeData->getValue($scope);
+                        $scopeLevel = $scopeData->getLevel();
+                        $scopeExtra = $scopeData->getExtra();
                         $this->assertEquals($level, $scopeLevel);
                         $this->assertEquals($params, $scopeExtra);
                         return true;
@@ -266,9 +319,9 @@ class SentryWriterWithScopeDecorator extends SentryWriter
         parent::log($level, $message, $context);
     }
 
-    protected function getSentryScope($level, $context): Scope
+    protected function getSentryScope($level, $context): IsolationScope
     {
-        $scope = new Scope();
+        $scope = new IsolationScope();
         $scope->setLevel($level);
         $this->setPropagationContext($scope);
 
@@ -279,7 +332,7 @@ class SentryWriterWithScopeDecorator extends SentryWriter
         return $scope;
     }
 
-    private function setPropagationContext(Scope $scope): void
+    private function setPropagationContext(IsolationScope $scope): void
     {
         $propagationContext = PropagationContext::fromDefaults();
         $propagationContext->setSpanId(new SpanId(self::SPAN_ID));
