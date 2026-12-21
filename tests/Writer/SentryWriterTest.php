@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\LogLevel;
 use Sentry\ClientInterface;
 use Sentry\Severity;
+use Sentry\State\IsolationScope;
 use Sentry\State\Scope;
 use Sentry\Tracing\PropagationContext;
 use Sentry\Tracing\SpanId;
@@ -243,10 +244,11 @@ class SentryWriterTest extends TestCase
             ->with(
                 $exception,
                 $this->callback(
-                    function (Scope $scope) use ($level, $params) {
-                        $scopeReflection = new \ReflectionObject($scope);
-                        $scopeLevel = $scopeReflection->getProperty('level')->getValue($scope);
-                        $scopeExtra = $scopeReflection->getProperty('extra')->getValue($scope);
+                    function (IsolationScope $scope) use ($level, $params) {
+                        $scopeData = new \ReflectionProperty(Scope::class, 'scopeData');
+                        $scopeData = $scopeData->getValue($scope);
+                        $scopeLevel = $scopeData->getLevel();
+                        $scopeExtra = $scopeData->getExtra();
                         $this->assertEquals($level, $scopeLevel);
                         $this->assertEquals($params, $scopeExtra);
                         return true;
@@ -266,9 +268,9 @@ class SentryWriterWithScopeDecorator extends SentryWriter
         parent::log($level, $message, $context);
     }
 
-    protected function getSentryScope($level, $context): Scope
+    protected function getSentryScope($level, $context): IsolationScope
     {
-        $scope = new Scope();
+        $scope = new IsolationScope();
         $scope->setLevel($level);
         $this->setPropagationContext($scope);
 
@@ -279,7 +281,7 @@ class SentryWriterWithScopeDecorator extends SentryWriter
         return $scope;
     }
 
-    private function setPropagationContext(Scope $scope): void
+    private function setPropagationContext(IsolationScope $scope): void
     {
         $propagationContext = PropagationContext::fromDefaults();
         $propagationContext->setSpanId(new SpanId(self::SPAN_ID));

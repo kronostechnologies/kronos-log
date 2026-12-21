@@ -8,13 +8,13 @@ use Override;
 use Psr\Log\LogLevel;
 use Sentry\ClientInterface;
 use Sentry\Severity;
-use Sentry\State\Scope;
+use Sentry\State\IsolationScope;
 use Stringable;
 
 class SentryWriter extends AbstractWriter
 {
     public function __construct(
-        private readonly ?ClientInterface $sentryClient
+        private readonly ClientInterface $sentryClient
     ) {
     }
 
@@ -39,9 +39,7 @@ class SentryWriter extends AbstractWriter
         $interpolatedMessage = $this->interpolate($message, $context);
         $sentryScope = $this->getSentryScope($level, $context);
 
-        if (isset($this->sentryClient)) {
-            $this->sentryClient->captureMessage($interpolatedMessage, $level, $sentryScope);
-        }
+        $this->sentryClient->captureMessage($interpolatedMessage, $level, $sentryScope);
     }
 
     private function captureException(Severity $level, string | Stringable $message, array $context): void
@@ -54,14 +52,15 @@ class SentryWriter extends AbstractWriter
         }
 
         $sentryScope = $this->getSentryScope($level, $context);
-        if (isset($this->sentryClient)) {
-            $this->sentryClient->captureException($exception, $sentryScope);
-        }
+        $this->sentryClient->captureException($exception, $sentryScope);
     }
 
-    protected function getSentryScope($level, $context): Scope
+    /**
+     * @psalm-suppress InternalMethod The SDK 5 upgrade guide documents the IsolationScope setters as public API
+     */
+    protected function getSentryScope($level, $context): IsolationScope
     {
-        $scope = new Scope();
+        $scope = new IsolationScope();
         $scope->setLevel($level);
 
         if (count($context)) {
