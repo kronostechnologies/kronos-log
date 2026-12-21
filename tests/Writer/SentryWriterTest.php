@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\LogLevel;
 use Sentry\ClientInterface;
 use Sentry\Severity;
+use Sentry\SentrySdk;
 use Sentry\State\IsolationScope;
 use Sentry\State\Scope;
 use Sentry\Tracing\PropagationContext;
@@ -32,6 +33,7 @@ class SentryWriterTest extends TestCase
 
     public function setUp(): void
     {
+        SentrySdk::init();
         $this->sentryClient = $this->createMock(ClientInterface::class);
 
         $this->writer = new SentryWriterWithScopeDecorator($this->sentryClient);
@@ -226,6 +228,55 @@ class SentryWriterTest extends TestCase
         ]);
 
         $this->writer->log(LogLevel::EMERGENCY, self::A_MESSAGE, [Logger::EXCEPTION_CONTEXT => $exception]);
+    }
+
+    #[Test]
+    public function tagOnActiveIsolationScope_Log_ShouldKeepTagOnMessageScope()
+    {
+        $this->assertTagKeptOnScope('captureMessage', fn(SentryWriter $writer) => $writer->log(LogLevel::ERROR, self::A_MESSAGE, [self::CONTEXT_KEY => self::CONTEXT_VALUE]));
+    }
+
+    #[Test]
+    public function tagOnActiveIsolationScope_Log_ShouldKeepTagOnExceptionScope()
+    {
+        $this->assertTagKeptOnScope('captureException', fn(SentryWriter $writer) => $writer->log(LogLevel::ERROR, self::A_MESSAGE, [Logger::EXCEPTION_CONTEXT => new \Exception()]));
+    }
+
+    #[Test]
+    public function extraOnActiveIsolationScope_Log_ShouldMergeContextExtras()
+    {
+        SentrySdk::getIsolationScope()->setExtra('existing', 'kept');
+        $captured = null;
+        $this->sentryClient->method('captureMessage')->willReturnCallback(
+            function ($message, $level, $scope) use (&$captured) {
+                $captured = $scope;
+            }
+        );
+
+        (new SentryWriter($this->sentryClient))->log(LogLevel::ERROR, self::A_MESSAGE, [self::CONTEXT_KEY => self::CONTEXT_VALUE]);
+
+        $this->assertEquals(['existing' => 'kept', self::CONTEXT_KEY => self::CONTEXT_VALUE], $this->getScopeData($captured)->getExtra());
+    }
+
+    private function assertTagKeptOnScope(string $method, callable $log): void
+    {
+        SentrySdk::getIsolationScope()->setTag('transaction', 'TRACE');
+        $captured = null;
+        $this->sentryClient->expects($this->once())->method($method)->willReturnCallback(
+            function (...$args) use (&$captured, $method) {
+                $captured = $args[$method === 'captureMessage' ? 2 : 1];
+            }
+        );
+
+        $log(new SentryWriter($this->sentryClient));
+
+        $this->assertSame('TRACE', $this->getScopeData($captured)->getTags()['transaction']);
+        $this->assertNotSame(SentrySdk::getIsolationScope(), $captured);
+    }
+
+    private function getScopeData(IsolationScope $scope): object
+    {
+        return (new \ReflectionProperty(Scope::class, 'scopeData'))->getValue($scope);
     }
 
     private function expectsCaptureMessageToBeCalledWith($message, $level)

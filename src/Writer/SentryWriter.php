@@ -8,6 +8,7 @@ use Override;
 use Psr\Log\LogLevel;
 use Sentry\ClientInterface;
 use Sentry\Severity;
+use Sentry\SentrySdk;
 use Sentry\State\IsolationScope;
 use Stringable;
 
@@ -60,11 +61,12 @@ class SentryWriter extends AbstractWriter
      */
     protected function getSentryScope($level, $context): IsolationScope
     {
-        $scope = new IsolationScope();
+        // A scope given to the client replaces the active isolation scope, so start from a copy of it.
+        $scope = clone SentrySdk::getIsolationScope();
         $scope->setLevel($level);
 
-        if (count($context)) {
-            $scope->setExtras($context);
+        foreach ($context as $key => $value) {
+            $scope->setExtra((string) $key, $value);
         }
 
         return $scope;
